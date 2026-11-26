@@ -9,13 +9,19 @@
 #include <DHT.h>
 #include <PubSubClient.h> // Llibreria oficial per a MQTT
 
+// --- CREDENCIALES WIFI DESDE CÓDIGO (OPCIONAL) ---
+// Rellena estos campos para conectarte directamente sin usar Bluetooth.
+// Déjalos como "" para usar las credenciales guardadas en NVS (vía BLE).
+const char* WIFI_SSID_DIRECTO = "iPhone";
+const char* WIFI_PASS_DIRECTO = "noteladire";
+
 // --- CONFIGURACIÓ DEL SENSOR DHT22 ---
 #define DHTPIN 8       
 #define DHTTYPE DHT22
 DHT dht(DHTPIN, DHTTYPE);
 
 // --- CONFIGURACIÓ MQTT ---
-const char* mqtt_server = "10.11.2.79"; // IP de la teva Raspberry Pi
+const char* mqtt_server = "172.20.10.2"; // IP de la teva Raspberry Pi
 const int mqtt_port = 1883;
 
 WiFiClient espClient;
@@ -456,6 +462,12 @@ void setup() {
   preferences.begin("wifi_config", false);
   String savedSSID = preferences.getString("ssid", "");
   String savedPass = preferences.getString("pass", "");
+
+  // Si se han definido credenciales en el código, usarlas directamente
+  if (strlen(WIFI_SSID_DIRECTO) > 0) {
+    savedSSID = String(WIFI_SSID_DIRECTO);
+    savedPass = String(WIFI_PASS_DIRECTO);
+  }
 
   // Inicialització BLE
   BLEDevice::init("ESP32_Eric");
