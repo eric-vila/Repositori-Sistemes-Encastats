@@ -1,0 +1,13 @@
+{
+  "name": "esp32-firmware-ota",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Web per allotjar i actualitzar firmware.bin de l'ESP32 per OTA",
+  "scripts": {
+    "start": "npx serve ."
+  },
+  "dependencies": {
+    "@vercel/blob": "^0.27.0"
+  }
+}

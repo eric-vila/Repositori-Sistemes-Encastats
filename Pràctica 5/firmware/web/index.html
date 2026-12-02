@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ESP32 Firmware OTA</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --accent-hover:#0ea5e9; --border:#334155; --ok:#22c55e; --err:#ef4444; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; display:flex; align-items:center; justify-content:center; padding:24px; }
+    .card { background: var(--card); border:1px solid var(--border); border-radius:16px; padding:32px; max-width:720px; width:100%; box-shadow:0 20px 40px rgba(0,0,0,.25); }
+    h1 { font-size:1.7rem; margin-bottom:8px; }
+    p { color:var(--muted); line-height:1.6; margin-bottom:16px; }
+    .meta { background:rgba(15,23,42,.6); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:20px; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:.9rem; }
+    .meta div { margin-bottom:8px; } .meta div:last-child{margin-bottom:0;}
+    .label { color:var(--muted); } .value { color:var(--accent); word-break:break-all; }
+    .drop { border:2px dashed var(--border); border-radius:12px; padding:28px; text-align:center; background:rgba(15,23,42,.35); transition:.15s; cursor:pointer; margin-bottom:16px; }
+    .drop.dragover { border-color:var(--accent); background:rgba(56,189,248,.08); }
+    .drop strong { color:var(--accent); }
+    .row { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+    .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; background:var(--accent); color:#0f172a; font-weight:600; font-size:1rem; border:0; text-decoration:none; padding:12px 18px; border-radius:10px; cursor:pointer; transition:background .15s; }
+    .btn:hover { background:var(--accent-hover); }
+    .btn:disabled { opacity:.6; cursor:not-allowed; }
+    .btn.secondary { background:transparent; color:var(--text); border:1px solid var(--border); }
+    .btn.secondary:hover { border-color:var(--accent); color:var(--accent); }
+    .status { padding:12px 14px; border-radius:10px; font-size:.95rem; margin-bottom:16px; display:none; white-space:pre-wrap; }
+    .status.ok { display:block; background:rgba(34,197,94,.12); color:#86efac; border:1px solid rgba(34,197,94,.25); }
+    .status.err { display:block; background:rgba(239,68,68,.12); color:#fca5a5; border:1px solid rgba(239,68,68,.25); }
+    .status.info { display:block; background:rgba(56,189,248,.1); color:#bae6fd; border:1px solid rgba(56,189,248,.25); }
+    code { background:rgba(56,189,248,.12); color:var(--accent); padding:2px 6px; border-radius:4px; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:.9em; }
+    .small { font-size:.85rem; color:var(--muted); }
+    input[type=file] { display:none; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>ESP32 Firmware OTA</h1>
+    <p>Puja el nou <code>.bin</code> compilat. El M5AtomS3R, si té internet, comprova el servidor cada 60 s i s'actualitza automàticament quan detecta un firmware nou.</p>
+
+    <div class="meta">
+      <div><span class="label">Endpoint OTA: </span><span class="value" id="ota-url">/api/firmware</span></div>
+      <div><span class="label">Firmware actual al servidor: </span><span class="value" id="current-fw">Comprovant...</span></div>
+      <div><span class="label">Versió/ID: </span><span class="value" id="current-ver">-</span></div>
+    </div>
+
+    <div id="drop" class="drop" tabindex="0" role="button" aria-label="Arrossega un fitxer .bin o fes clic per seleccionar">
+      <div><strong>Arrossega el .bin aquí</strong> o fes clic per seleccionar-lo</div>
+      <div class="small" id="file-name" style="margin-top:8px">Cap fitxer seleccionat</div>
+    </div>
+    <input id="file-input" type="file" accept=".bin,application/octet-stream">
+
+    <div class="row">
+      <button id="upload-btn" class="btn" disabled>Pujar i posar com a firmware actual</button>
+      <a class="btn secondary" href="/api/firmware" download>Descarregar firmware actual</a>
+    </div>
+
+    <div id="status" class="status"></div>
+
+    <p class="small">
+      Important: abans de compilar un nou .bin, incrementa <code>FIRMWARE_VERSION</code> a l'INO (p. ex. <code>P5-1.0.1</code>). 
+      L'ESP32 compara aquesta versió amb la del servidor; si són iguals, no s'actualitza. El dispositiu també es pot actualitzar manualment via MQTT amb <code>{"param":"ota","val":"update"}</code>.
+    </p>
+  </main>
+
+  <script>
+    const drop = document.getElementById('drop');
+    const input = document.getElementById('file-input');
+    const uploadBtn = document.getElementById('upload-btn');
+    const fileName = document.getElementById('file-name');
+    const statusEl = document.getElementById('status');
+    const currentFw = document.getElementById('current-fw');
+    const currentVer = document.getElementById('current-ver');
+    document.getElementById('ota-url').textContent = new URL('/api/firmware', location.origin).href;
+
+    let selectedFile = null;
+
+    function setStatus(msg, type='info') {
+      statusEl.textContent = msg;
+      statusEl.className = 'status ' + type;
+    }
+
+    async function refreshMeta() {
+      try {
+        const res = await fetch('/api/firmware', { method: 'GET', headers: { 'x-metadata-only': '1' } });
+        // The GET returns the binary; for metadata we use a HEAD-like fetch and read headers
+        const name = res.headers.get('x-firmware-name') || 'firmware.bin';
+        const ver = res.headers.get('x-version') || '-';
+        const size = res.headers.get('content-length');
+        currentFw.textContent = name + (size ? ` (${Math.round(size/1024)} KB)` : '');
+        currentVer.textContent = ver;
+        // Drain body to avoid issues
+        try { await res.arrayBuffer(); } catch {}
+      } catch (e) {
+        currentFw.textContent = 'No disponible';
+        currentVer.textContent = '-';
+      }
+    }
+
+    function selectFile(file) {
+      if (!file) return;
+      if (!file.name.toLowerCase().endsWith('.bin')) {
+        setStatus('Selecciona un fitxer .bin vàlid.', 'err');
+        return;
+      }
+      selectedFile = file;
+      fileName.textContent = `${file.name} (${Math.round(file.size/1024)} KB)`;
+      uploadBtn.disabled = false;
+      setStatus(`Fitxer preparat: ${file.name}. Fes clic a "Pujar..." per posar-lo al servidor.`, 'info');
+    }
+
+    drop.addEventListener('click', () => input.click());
+    drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') input.click(); });
+    input.addEventListener('change', (e) => selectFile(e.target.files[0]));
+    ['dragenter','dragover'].forEach(evt => drop.addEventListener(evt, (e) => { e.preventDefault(); drop.classList.add('dragover'); }));
+    ['dragleave','drop'].forEach(evt => drop.addEventListener(evt, (e) => { e.preventDefault(); drop.classList.remove('dragover'); }));
+    drop.addEventListener('drop', (e) => selectFile(e.dataTransfer.files[0]));
+
+    uploadBtn.addEventListener('click', async () => {
+      if (!selectedFile) return;
+      uploadBtn.disabled = true;
+      setStatus('Pujant firmware al servidor...', 'info');
+      try {
+        const version = `web-${Date.now()}`;
+        const res = await fetch('/api/firmware', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'x-firmware-name': selectedFile.name,
+            'x-firmware-version': version,
+          },
+          body: await selectedFile.arrayBuffer(),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `Error HTTP ${res.status}`);
+        setStatus(`Firmware pujat correctament.\nNom: ${data.filename}\nVersió servidor: ${data.version}\nMida: ${Math.round(data.size/1024)} KB\n\nL'M5AtomS3R el comprovarà automàticament al proper cicle OTA (cada ~60s) si té internet i la versió del firmware compilat és diferent.`, 'ok');
+        await refreshMeta();
+      } catch (e) {
+        setStatus(`Error en pujar: ${e.message}`, 'err');
+      } finally {
+        uploadBtn.disabled = !selectedFile;
+      }
+    });
+
+    refreshMeta();
+  </script>
+</body>
+</html>

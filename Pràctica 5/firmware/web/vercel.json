@@ -1,0 +1,24 @@
+{
+  "rewrites": [
+    { "source": "/firmware.bin", "destination": "/api/firmware" },
+    { "source": "/Practica_5.ino.bin", "destination": "/api/firmware" }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)\\.bin",
+      "headers": [
+        { "key": "Content-Type", "value": "application/octet-stream" },
+        { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate" },
+        { "key": "Access-Control-Allow-Origin", "value": "*" }
+      ]
+    },
+    {
+      "source": "/api/firmware",
+      "headers": [
+        { "key": "Content-Type", "value": "application/octet-stream" },
+        { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate" },
+        { "key": "Access-Control-Allow-Origin", "value": "*" }
+      ]
+    }
+  ]
+}
